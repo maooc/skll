@@ -95,11 +95,15 @@ class Densifier(BaseEstimator, TransformerMixin):
 
     def fit_transform(self, X, y=None):
         """Fit the estimator and transform the input."""
-        return self
+        if sp.issparse(X):
+            return X.toarray()
+        return X
 
     def transform(self, X):
         """Transform the input using already fit estimator."""
-        return X.toarray()
+        if sp.issparse(X):
+            return X.toarray()
+        return X
 
 
 class FilteredLeaveOneGroupOut(LeaveOneGroupOut):

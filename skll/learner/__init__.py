@@ -54,7 +54,6 @@ from sklearn.linear_model import (
     SGDRegressor,
     TheilSenRegressor,
 )
-from sklearn.linear_model._base import LinearModel
 from sklearn.metrics import get_scorer_names, make_scorer
 from sklearn.model_selection import GridSearchCV
 from sklearn.naive_bayes import MultinomialNB
@@ -498,7 +497,7 @@ class Learner(object):
         """
         Return model parameters (i.e., weights).
 
-        Return the weights for a ``LinearModel`` (e.g., ``Ridge``),
+        Return the weights for linear models (e.g., ``Ridge``),
         regression, and liblinear models. If the model was trained using feature
         hashing, then names of the form `hashed_feature_XX` are used instead.
 
@@ -517,8 +516,13 @@ class Learner(object):
         """
         res = {}
         intercept = {}
+        is_linear_model = (
+            hasattr(self._model, "coef_")
+            and hasattr(self._model, "intercept_")
+            and not isinstance(self._model, (LinearSVC, LogisticRegression, SVC))
+        )
         if (
-            isinstance(self._model, LinearModel)
+            is_linear_model
             or (isinstance(self._model, SVR) and self._model.kernel == "linear")
             or isinstance(self._model, SGDRegressor)
         ):
@@ -591,7 +595,8 @@ class Learner(object):
                 )
             for i, class_pair in enumerate(combinations(range(len(self.label_list)), 2)):
                 coef = self.model.coef_[i]
-                coef = coef.toarray()
+                if sp.issparse(coef):
+                    coef = coef.toarray()
                 coef = self.feat_selector.inverse_transform(coef)[0]
                 class1 = self.label_list[class_pair[0]]
                 class2 = self.label_list[class_pair[1]]
@@ -999,7 +1004,7 @@ class Learner(object):
         xtrain = self.feat_selector.fit_transform(examples.features)
 
         # Convert to dense if necessary
-        if self._use_dense_features:
+        if self._use_dense_features and sp.issparse(xtrain):
             try:
                 xtrain = xtrain.toarray()
             except MemoryError:
@@ -1465,7 +1470,7 @@ class Learner(object):
         xtest = self.feat_selector.transform(xtest)
 
         # Convert to dense if necessary
-        if self._use_dense_features and not isinstance(xtest, np.ndarray):
+        if self._use_dense_features and sp.issparse(xtest):
             try:
                 xtest = xtest.toarray()
             except MemoryError:
@@ -1866,11 +1871,15 @@ class Learner(object):
         # which also returns the maximum number of training examples
         (featureset_iter, n_max_training_samples) = setup_cv_split_iterator(cv_folds, examples)
 
-        # Get the `_translate_train_sizes()` function from scikit-learn
-        # since we need it to get the right list of sizes after cross-validation
-        _module = import_module("sklearn.model_selection._validation")
-        _translate_train_sizes = getattr(_module, "_translate_train_sizes")
-        train_sizes_abs = _translate_train_sizes(train_sizes, n_max_training_samples)
+        # Convert train_sizes to absolute values
+        # This is a local implementation to avoid depending on
+        # sklearn's private _translate_train_sizes function
+        train_sizes = np.asarray(train_sizes)
+        if np.all(train_sizes <= 1):
+            train_sizes_abs = (train_sizes * n_max_training_samples).astype(int)
+            train_sizes_abs = np.clip(train_sizes_abs, 1, n_max_training_samples)
+        else:
+            train_sizes_abs = train_sizes.astype(int)
         n_unique_ticks = train_sizes_abs.shape[0]
 
         # Limit the number of parallel jobs for this
