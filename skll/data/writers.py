@@ -438,11 +438,23 @@ class CSVWriter(Writer):
         # and give the columns their correct names
         if feature_set.features is not None:
             if issparse(feature_set.features):
-                df_features = pd.DataFrame(feature_set.features.toarray())
+                # For sparse matrices, convert to dense efficiently
+                # First select columns if filtering to reduce memory overhead
+                if filter_features is not None and len(column_idxs) < feature_set.features.shape[1]:
+                    # Select only needed columns before converting to dense
+                    sparse_subset = feature_set.features[:, column_idxs]
+                    df_features = pd.DataFrame.sparse.from_spmatrix(sparse_subset)
+                    df_features.columns = column_names
+                else:
+                    # Convert full sparse matrix to dense DataFrame
+                    # Using numpy array directly is more memory efficient
+                    df_features = pd.DataFrame(feature_set.features.toarray())
+                    df_features = df_features.iloc[:, column_idxs].copy()
+                    df_features.columns = column_names
             else:
                 df_features = pd.DataFrame(feature_set.features)
-            df_features = df_features.iloc[:, column_idxs].copy()
-            df_features.columns = column_names
+                df_features = df_features.iloc[:, column_idxs].copy()
+                df_features.columns = column_names
             return df_features
         else:
             return pd.DataFrame()
