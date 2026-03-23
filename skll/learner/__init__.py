@@ -54,7 +54,7 @@ from sklearn.linear_model import (
     SGDRegressor,
     TheilSenRegressor,
 )
-from sklearn.linear_model._base import LinearModel
+
 from sklearn.metrics import get_scorer_names, make_scorer
 from sklearn.model_selection import GridSearchCV
 from sklearn.naive_bayes import MultinomialNB
@@ -93,6 +93,7 @@ from .utils import (
     SelectByMinCount,
     _load_learner_from_disk,
     _save_learner_to_disk,
+    _translate_train_sizes,
     add_unseen_labels,
     compute_evaluation_metrics,
     compute_num_folds_from_example_counts,
@@ -112,6 +113,20 @@ from .utils import (
 # import a custom learner
 _REQUIRES_DENSE = copy.copy(KNOWN_REQUIRES_DENSE)
 _DEFAULT_PARAM_GRIDS = copy.deepcopy(KNOWN_DEFAULT_PARAM_GRIDS)
+
+# Define linear model types for checking model parameter support
+_LINEAR_MODELS = (
+    BayesianRidge,
+    ElasticNet,
+    HuberRegressor,
+    Lars,
+    Lasso,
+    LinearRegression,
+    LinearSVR,
+    RANSACRegressor,
+    Ridge,
+    TheilSenRegressor,
+)
 
 
 __all__ = ["Learner", "MAX_CONCURRENT_PROCESSES", "load_custom_learner"]
@@ -518,7 +533,7 @@ class Learner(object):
         res = {}
         intercept = {}
         if (
-            isinstance(self._model, LinearModel)
+            isinstance(self._model, _LINEAR_MODELS)
             or (isinstance(self._model, SVR) and self._model.kernel == "linear")
             or isinstance(self._model, SGDRegressor)
         ):
@@ -591,7 +606,8 @@ class Learner(object):
                 )
             for i, class_pair in enumerate(combinations(range(len(self.label_list)), 2)):
                 coef = self.model.coef_[i]
-                coef = coef.toarray()
+                if sp.issparse(coef):
+                    coef = coef.toarray()
                 coef = self.feat_selector.inverse_transform(coef)[0]
                 class1 = self.label_list[class_pair[0]]
                 class2 = self.label_list[class_pair[1]]
@@ -764,17 +780,20 @@ class Learner(object):
                         "You have feature values that are strings. Convert them to floats."
                     )
 
-    def _check_max_feature_value(self, feat_array: np.ndarray):
+    def _check_max_feature_value(self, feat_array: Union[np.ndarray, sp.spmatrix]):
         """
         Check if the the maximum absolute value of any feature is too large.
 
         Parameters
         ----------
-        feat_array : numpy.ndarray
-            A numpy array with features.
+        feat_array : Union[numpy.ndarray, scipy.sparse.spmatrix]
+            A numpy array or scipy sparse matrix with features.
 
         """
-        max_feat_abs = np.max(np.abs(feat_array.data))
+        if sp.issparse(feat_array):
+            max_feat_abs = np.max(np.abs(feat_array.data))
+        else:
+            max_feat_abs = np.max(np.abs(feat_array))
         if max_feat_abs > 1000.0:
             self.logger.warning(
                 "You have a feature with a very large "
@@ -999,7 +1018,7 @@ class Learner(object):
         xtrain = self.feat_selector.fit_transform(examples.features)
 
         # Convert to dense if necessary
-        if self._use_dense_features:
+        if self._use_dense_features and not isinstance(xtrain, np.ndarray):
             try:
                 xtrain = xtrain.toarray()
             except MemoryError:
@@ -1866,10 +1885,8 @@ class Learner(object):
         # which also returns the maximum number of training examples
         (featureset_iter, n_max_training_samples) = setup_cv_split_iterator(cv_folds, examples)
 
-        # Get the `_translate_train_sizes()` function from scikit-learn
+        # Get the `_translate_train_sizes()` function from local utils module
         # since we need it to get the right list of sizes after cross-validation
-        _module = import_module("sklearn.model_selection._validation")
-        _translate_train_sizes = getattr(_module, "_translate_train_sizes")
         train_sizes_abs = _translate_train_sizes(train_sizes, n_max_training_samples)
         n_unique_ticks = train_sizes_abs.shape[0]
 

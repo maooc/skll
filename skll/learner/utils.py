@@ -95,11 +95,11 @@ class Densifier(BaseEstimator, TransformerMixin):
 
     def fit_transform(self, X, y=None):
         """Fit the estimator and transform the input."""
-        return self
+        return self.transform(X)
 
     def transform(self, X):
         """Transform the input using already fit estimator."""
-        return X.toarray()
+        return X.toarray() if sp.issparse(X) else X
 
 
 class FilteredLeaveOneGroupOut(LeaveOneGroupOut):
@@ -810,7 +810,11 @@ def rescaled(cls):
     orig_fit = cls.fit
     orig_predict = cls.predict
 
-    if cls._estimator_type == "classifier":
+    # Check if the estimator type is a classifier
+    # We use getattr with a default here since the class may not be fully
+    # initialized when the decorator runs (e.g., for subclasses)
+    estimator_type = getattr(cls, "_estimator_type", None)
+    if estimator_type == "classifier":
         raise ValueError("Classifiers cannot be rescaled. Only regressors " "can.")
 
     # Define all new versions of functions
@@ -1254,6 +1258,40 @@ def write_predictions(
 
             # write out the row
             writer.writerow(row)
+
+
+def _translate_train_sizes(train_sizes, n_max_training_samples):
+    """
+    Translate training set sizes from relative to absolute values.
+
+    Utility function to convert relative training set sizes (floats between 0 and 1)
+    to absolute sizes (integers). This is used in learning curve generation.
+
+    Parameters
+    ----------
+    train_sizes : array-like of shape (n_ticks,)
+        Relative or absolute numbers of training examples.
+    n_max_training_samples : int
+        Maximum size of the training dataset.
+
+    Returns
+    -------
+    train_sizes_abs : numpy.ndarray of shape (n_unique_ticks,)
+        Numbers of training examples that will be used to generate the learning curve.
+    """
+    train_sizes_abs = np.asarray(train_sizes)
+
+    # Convert relative sizes (floats between 0 and 1) to absolute sizes
+    if np.issubdtype(train_sizes_abs.dtype, np.floating):
+        train_sizes_abs = np.round(train_sizes_abs * n_max_training_samples).astype(int)
+
+    # Ensure sizes are within valid range
+    train_sizes_abs = np.clip(train_sizes_abs, 1, n_max_training_samples)
+
+    # Remove duplicates and sort
+    train_sizes_abs = np.unique(train_sizes_abs)
+
+    return train_sizes_abs
 
 
 def _save_learner_to_disk(
