@@ -34,6 +34,7 @@ from skll.utils.constants import MAX_CONCURRENT_PROCESSES
 from .utils import (
     _load_learner_from_disk,
     _save_learner_to_disk,
+    _translate_train_sizes,
     add_unseen_labels,
     compute_evaluation_metrics,
     get_acceptable_classification_metrics,
@@ -953,10 +954,8 @@ class VotingLearner(object):
         # which also returns the maximum number of training examples
         (featureset_iter, n_max_training_samples) = setup_cv_split_iterator(cv_folds, examples)
 
-        # Get the `_translate_train_sizes()` function from scikit-learn
-        # since we need it to get the right list of sizes after cross-validation
-        _module = import_module("sklearn.model_selection._validation")
-        _translate_train_sizes = getattr(_module, "_translate_train_sizes")
+        # Use the local `_translate_train_sizes()` function to get the
+        # right list of sizes after cross-validation (no private API dependency)
         train_sizes_abs = _translate_train_sizes(train_sizes, n_max_training_samples)
         n_unique_ticks = train_sizes_abs.shape[0]
 

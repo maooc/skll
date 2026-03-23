@@ -437,11 +437,15 @@ class CSVWriter(Writer):
         # then, select only the columns that we want,
         # and give the columns their correct names
         if feature_set.features is not None:
+            # Optimization: For sparse matrices, extract only needed columns BEFORE converting to dense
+            # This significantly reduces memory usage for high-dimensional sparse features
             if issparse(feature_set.features):
-                df_features = pd.DataFrame(feature_set.features.toarray())
+                # Select columns first (more memory-efficient), then convert to dense
+                features_subset = feature_set.features[:, column_idxs]
+                df_features = pd.DataFrame(features_subset.toarray())
             else:
-                df_features = pd.DataFrame(feature_set.features)
-            df_features = df_features.iloc[:, column_idxs].copy()
+                # For dense matrices, just select columns
+                df_features = pd.DataFrame(feature_set.features[:, column_idxs])
             df_features.columns = column_names
             return df_features
         else:
