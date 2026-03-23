@@ -7,7 +7,6 @@ A meta-learner class that wraps scikit-learn's `VotingClassifier` and `VotingReg
 """
 import copy
 import logging
-from importlib import import_module
 from itertools import zip_longest
 from multiprocessing import cpu_count
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -860,6 +859,48 @@ class VotingLearner(object):
         skll_fold_ids = saved_skll_fold_ids if save_cv_folds else None
         return (results, skll_fold_ids, models)
 
+    @staticmethod
+    def _translate_train_sizes(
+        train_sizes: LearningCurveSizes, n_max_training_samples: int
+    ) -> np.ndarray:
+        """
+        Translate training sizes to absolute numbers.
+
+        This method replicates the functionality of scikit-learn's private
+        _translate_train_sizes function without depending on the unstable
+        internal API.
+
+        Parameters
+        ----------
+        train_sizes : LearningCurveSizes
+            Relative or absolute numbers of training examples.
+            If float, treated as fractions of the maximum training set size.
+            If int, treated as absolute numbers of training examples.
+        n_max_training_samples : int
+            The maximum number of training samples available.
+
+        Returns
+        -------
+        np.ndarray
+            Array of absolute training set sizes.
+
+        """
+        train_sizes_array = np.asarray(train_sizes)
+
+        # If train_sizes are floats, convert them to absolute numbers
+        if train_sizes_array.dtype.kind == "f":
+            train_sizes_abs = np.ceil(train_sizes_array * n_max_training_samples).astype(int)
+        else:
+            train_sizes_abs = train_sizes_array
+
+        # Remove duplicates and sort
+        train_sizes_abs = np.unique(train_sizes_abs)
+
+        # Clip to valid range [1, n_max_training_samples]
+        train_sizes_abs = np.clip(train_sizes_abs, 1, n_max_training_samples)
+
+        return train_sizes_abs
+
     def learning_curve(
         self,
         examples: FeatureSet,
@@ -953,11 +994,9 @@ class VotingLearner(object):
         # which also returns the maximum number of training examples
         (featureset_iter, n_max_training_samples) = setup_cv_split_iterator(cv_folds, examples)
 
-        # Get the `_translate_train_sizes()` function from scikit-learn
-        # since we need it to get the right list of sizes after cross-validation
-        _module = import_module("sklearn.model_selection._validation")
-        _translate_train_sizes = getattr(_module, "_translate_train_sizes")
-        train_sizes_abs = _translate_train_sizes(train_sizes, n_max_training_samples)
+        # Compute training sizes without relying on scikit-learn's private API
+        # This replicates the functionality of sklearn.model_selection._validation._translate_train_sizes
+        train_sizes_abs = self._translate_train_sizes(train_sizes, n_max_training_samples)
         n_unique_ticks = train_sizes_abs.shape[0]
 
         # limit the number of parallel jobs for this to be no higher than

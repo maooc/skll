@@ -150,17 +150,35 @@ class FeatureSet(object):
         sixth decimal place or higher.
 
         """
-        return (
+        # Check basic shape and ID/label equality first
+        if not (
             self.ids.shape == other.ids.shape
             and self.labels.shape == other.labels.shape
             and self.features.shape == other.features.shape
             and (self.ids == other.ids).all()
             and (self.labels == other.labels).all()
-            and np.allclose(self.features.data, other.features.data, rtol=1e-6)
-            and (self.features.indices == other.features.indices).all()
-            and (self.features.indptr == other.features.indptr).all()
             and self.vectorizer == other.vectorizer
-        )
+        ):
+            return False
+
+        # Check feature equality - handle both sparse and dense cases
+        if sp.issparse(self.features) and sp.issparse(other.features):
+            # Both are sparse - compare sparse structure efficiently
+            return (
+                np.allclose(self.features.data, other.features.data, rtol=1e-6)
+                and (self.features.indices == other.features.indices).all()
+                and (self.features.indptr == other.features.indptr).all()
+            )
+        elif not sp.issparse(self.features) and not sp.issparse(other.features):
+            # Both are dense - compare directly
+            return np.allclose(self.features, other.features, rtol=1e-6)
+        else:
+            # One sparse, one dense - convert sparse to dense for comparison
+            # This is less efficient but handles edge cases
+            if sp.issparse(self.features):
+                return np.allclose(self.features.toarray(), other.features, rtol=1e-6)
+            else:
+                return np.allclose(self.features, other.features.toarray(), rtol=1e-6)
 
     def __iter__(self):
         """Iterate through (ID, label, feature_dict) tuples in feature set."""

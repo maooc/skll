@@ -10,7 +10,6 @@ An easy-to-use class that wraps scikit-learn estimators.
 
 import copy
 import logging
-from importlib import import_module
 from itertools import combinations
 from math import floor, log10
 from multiprocessing import cpu_count
@@ -54,7 +53,6 @@ from sklearn.linear_model import (
     SGDRegressor,
     TheilSenRegressor,
 )
-from sklearn.linear_model._base import LinearModel
 from sklearn.metrics import get_scorer_names, make_scorer
 from sklearn.model_selection import GridSearchCV
 from sklearn.naive_bayes import MultinomialNB
@@ -517,8 +515,15 @@ class Learner(object):
         """
         res = {}
         intercept = {}
+        # Check for linear models using hasattr instead of importing from private API
+        # Linear models have coef_ and intercept_ attributes after fitting
+        is_linear_model = (
+            hasattr(self._model, "coef_")
+            and hasattr(self._model, "intercept_")
+            and not isinstance(self._model, (LinearSVC, LogisticRegression, SVC))
+        )
         if (
-            isinstance(self._model, LinearModel)
+            is_linear_model
             or (isinstance(self._model, SVR) and self._model.kernel == "linear")
             or isinstance(self._model, SGDRegressor)
         ):
@@ -1001,7 +1006,13 @@ class Learner(object):
         # Convert to dense if necessary
         if self._use_dense_features:
             try:
-                xtrain = xtrain.toarray()
+                # Use scipy's toarray() with memory-efficient approach
+                # Convert to dense and release sparse reference immediately
+                if sp.issparse(xtrain):
+                    xtrain_dense = xtrain.toarray()
+                    # Explicitly delete sparse reference to help garbage collection
+                    del xtrain
+                    xtrain = xtrain_dense
             except MemoryError:
                 if issubclass(self._model_type, _REQUIRES_DENSE):
                     reason = f"{self._model_type.__name__} does not support " "sparse matrices."
@@ -1467,7 +1478,13 @@ class Learner(object):
         # Convert to dense if necessary
         if self._use_dense_features and not isinstance(xtest, np.ndarray):
             try:
-                xtest = xtest.toarray()
+                # Use scipy's toarray() with memory-efficient approach
+                # Convert to dense and release sparse reference immediately
+                if sp.issparse(xtest):
+                    xtest_dense = xtest.toarray()
+                    # Explicitly delete sparse reference to help garbage collection
+                    del xtest
+                    xtest = xtest_dense
             except MemoryError:
                 if issubclass(self._model_type, _REQUIRES_DENSE):
                     reason = f"{self._model_type.__name__} does not support " "sparse matrices."
@@ -1773,6 +1790,48 @@ class Learner(object):
         # return list of results/outputs for all folds
         return (results, grid_search_scores, grid_search_cv_results_dicts, skll_fold_ids, models)
 
+    @staticmethod
+    def _translate_train_sizes(
+        train_sizes: LearningCurveSizes, n_max_training_samples: int
+    ) -> np.ndarray:
+        """
+        Translate training sizes to absolute numbers.
+
+        This method replicates the functionality of scikit-learn's private
+        _translate_train_sizes function without depending on the unstable
+        internal API.
+
+        Parameters
+        ----------
+        train_sizes : LearningCurveSizes
+            Relative or absolute numbers of training examples.
+            If float, treated as fractions of the maximum training set size.
+            If int, treated as absolute numbers of training examples.
+        n_max_training_samples : int
+            The maximum number of training samples available.
+
+        Returns
+        -------
+        np.ndarray
+            Array of absolute training set sizes.
+
+        """
+        train_sizes_array = np.asarray(train_sizes)
+
+        # If train_sizes are floats, convert them to absolute numbers
+        if train_sizes_array.dtype.kind == "f":
+            train_sizes_abs = np.ceil(train_sizes_array * n_max_training_samples).astype(int)
+        else:
+            train_sizes_abs = train_sizes_array
+
+        # Remove duplicates and sort
+        train_sizes_abs = np.unique(train_sizes_abs)
+
+        # Clip to valid range [1, n_max_training_samples]
+        train_sizes_abs = np.clip(train_sizes_abs, 1, n_max_training_samples)
+
+        return train_sizes_abs
+
     def learning_curve(
         self,
         examples: FeatureSet,
@@ -1866,11 +1925,9 @@ class Learner(object):
         # which also returns the maximum number of training examples
         (featureset_iter, n_max_training_samples) = setup_cv_split_iterator(cv_folds, examples)
 
-        # Get the `_translate_train_sizes()` function from scikit-learn
-        # since we need it to get the right list of sizes after cross-validation
-        _module = import_module("sklearn.model_selection._validation")
-        _translate_train_sizes = getattr(_module, "_translate_train_sizes")
-        train_sizes_abs = _translate_train_sizes(train_sizes, n_max_training_samples)
+        # Compute training sizes without relying on scikit-learn's private API
+        # This replicates the functionality of sklearn.model_selection._validation._translate_train_sizes
+        train_sizes_abs = self._translate_train_sizes(train_sizes, n_max_training_samples)
         n_unique_ticks = train_sizes_abs.shape[0]
 
         # Limit the number of parallel jobs for this
