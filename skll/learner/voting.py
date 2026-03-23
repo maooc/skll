@@ -7,7 +7,6 @@ A meta-learner class that wraps scikit-learn's `VotingClassifier` and `VotingReg
 """
 import copy
 import logging
-from importlib import import_module
 from itertools import zip_longest
 from multiprocessing import cpu_count
 from typing import Any, Dict, List, Optional, Tuple, Union
@@ -953,11 +952,15 @@ class VotingLearner(object):
         # which also returns the maximum number of training examples
         (featureset_iter, n_max_training_samples) = setup_cv_split_iterator(cv_folds, examples)
 
-        # Get the `_translate_train_sizes()` function from scikit-learn
-        # since we need it to get the right list of sizes after cross-validation
-        _module = import_module("sklearn.model_selection._validation")
-        _translate_train_sizes = getattr(_module, "_translate_train_sizes")
-        train_sizes_abs = _translate_train_sizes(train_sizes, n_max_training_samples)
+        # Convert train_sizes to absolute values
+        # This is a local implementation to avoid depending on
+        # sklearn's private _translate_train_sizes function
+        train_sizes = np.asarray(train_sizes)
+        if np.all(train_sizes <= 1):
+            train_sizes_abs = (train_sizes * n_max_training_samples).astype(int)
+            train_sizes_abs = np.clip(train_sizes_abs, 1, n_max_training_samples)
+        else:
+            train_sizes_abs = train_sizes.astype(int)
         n_unique_ticks = train_sizes_abs.shape[0]
 
         # limit the number of parallel jobs for this to be no higher than
